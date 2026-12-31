@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gimbal FOC board - web console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1d2330; --mute:#6b7383; --line:#dfe3ea; --acc:#2f6fdf; --ok:#2a9d4a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  #status { color:var(--mute); } #status b { color:var(--ink); }
+  main { display:grid; grid-template-columns:minmax(330px,420px) 1fr; gap:14px; padding:14px; }
+  @media (max-width:860px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:12px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); margin:0 0 10px; }
+  button { font:inherit; padding:6px 12px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primary, button.sel { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .modes { display:grid; grid-template-columns:repeat(5,1fr); gap:6px; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px; }
+  .row { display:grid; grid-template-columns:1fr 140px 70px; gap:8px; align-items:center; margin:6px 0; }
+  .row input[type=number] { width:70px; font:inherit; padding:3px 4px; border:1px solid var(--line); border-radius:4px; }
+  .hint { color:var(--mute); font-size:12px; }
+  #wrap { display:flex; gap:20px; align-items:center; flex-wrap:wrap; }
+  .big { font-size:30px; font-weight:600; }
+  canvas.plot { width:100%; height:150px; display:block; border:1px solid var(--line); border-radius:4px; background:#fff; }
+  #console { height:200px; overflow:auto; background:#11151c; color:#c9d1dc; font:12px/1.35 ui-monospace, Consolas, monospace; padding:8px; border-radius:6px; white-space:pre-wrap; }
+  #cmd { width:100%; margin-top:6px; font:12px ui-monospace, Consolas, monospace; padding:6px; border:1px solid var(--line); border-radius:4px; }
+  #nosupport { display:none; background:#fff3e0; border:1px solid #f0c27a; padding:10px 14px; margin:14px; border-radius:8px; }
+</style>
+</head>
+<body>
+<div id="nosupport"><b>This browser can't talk to serial ports.</b> Open this page in <b>Chrome</b> or <b>Edge</b> on a desktop PC.</div>
+<header>
+  <h1>Gimbal FOC board</h1>
+  <button id="btnConnect" class="primary">Connect</button>
+  <span id="status">Not connected</span>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <h2>Mode</h2>
+      <div class="modes" id="modes"></div>
+      <p class="hint" id="modeHint">Pick how the motor behaves.</p>
+    </div>
+
+    <div class="card">
+      <h2>Settings</h2>
+      <div id="params"></div>
+      <div class="btns">
+        <button id="btnSave" class="primary needconn">Save to board</button>
+        <button data-cmd="defaults" class="needconn">Defaults</button>
+      </div>
+      <p class="hint">Changes apply immediately; Save keeps them after power-off.</p>
+    </div>
+
+    <div class="card">
+      <h2>Calibration</h2>
+      <div class="btns">
+        <button id="btnAlign" class="needconn">Align (motor moves)</button>
+        <button data-cmd="zero" class="needconn">Set zero here</button>
+        <button data-cmd="pd" class="needconn">USB-C PD info</button>
+        <button data-cmd="drv" class="needconn">Driver status</button>
+      </div>
+      <p class="hint">First time: Align, then Save. Pole pairs are set in firmware/include/config.h.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>Live</h2>
+      <div id="wrap">
+        <canvas id="dial" width="200" height="200"></canvas>
+        <div>
+          <div class="big" id="rAng">--</div>
+          <div>speed <b id="rVel">--</b></div>
+          <div>push <b id="rUq">--</b></div>
+          <div>supply <b id="rVm">--</b></div>
+          <div>control loop <b id="rHz">--</b></div>
+        </div>
+      </div>
+      <canvas class="plot" id="plot" style="margin-top:10px"></canvas>
+    </div>
+
+    <div class="card">
+      <h2>Console</h2>
+      <div id="console"></div>
+      <input id="cmd" class="needconn" placeholder="Type a command (help, mode hold, target 90, set kp 25) and press Enter">
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const MODES = [
+  ["off", "Motor free."],
+  ["hold", "Holds the Target angle - position control."],
+  ["spring", "Springs back to zero. Stiffness = kp."],
+  ["velocity", "Turns continuously at Speed."],
+  ["detent", "Haptic knob: clicks into Detents positions per turn."],
+];
+const PARAMS = [
+  ["target", "Target (°)", -360, 360, 1, "hold mode"],
+  ["vel", "Speed (°/s)", -720, 720, 5, "velocity mode"],
+  ["detents", "Detents per turn", 2, 60, 1, "detent mode"],
+  ["kp", "Stiffness kp (V/rad)", 0, 60, 0.5, "how hard it pulls to the set-point"],
+  ["kd", "Damping kd (V·s/rad)", 0, 1.5, 0.01, "raise if it oscillates"],
+  ["vlim", "Force limit (V)", 0.5, 10, 0.5, "max phase voltage (≤ supply/2)"],
+];
+const ctl = {};
+let curMode = 0;
+
+for (const [i, [name, hint]] of MODES.entries()) {
+  const b = document.createElement("button");
+  b.textContent = name; b.className = "needconn"; b.title = hint;
+  b.onclick = () => send(`mode ${name}`);
+  $("modes").appendChild(b);
+}
+function showMode(i) {
+  curMode = i;
+  [...$("modes").children].forEach((b, j) => b.classList.toggle("sel", j === i));
+  $("modeHint").textContent = MODES[i] ? MODES[i][1] : "";
+}
+
+for (const [key, label, min, max, step, tip] of PARAMS) {
+  const row = document.createElement("div");
+  row.className = "row"; row.title = tip;
+  row.innerHTML = `<label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}">` +
+                  `<input type="number" min="${min}" max="${max}" step="${step}">`;
+  $("params").appendChild(row);
+  const [, rng, num] = row.children;
+  const set = v => { rng.value = v; num.value = +(+v).toFixed(3); };
+  let timer = null;
+  const user = v => {                         // send at most every 80 ms while dragging
+    set(v); clearTimeout(timer);
+    timer = setTimeout(() => send(key === "target" ? `target ${v}` : `set ${key} ${v}`), 80);
+  };
+  rng.addEventListener("input", () => user(+rng.value));
+  num.addEventListener("change", () => user(Math.min(max, Math.max(min, +num.value))));
+  ctl[key] = { set };
+}
+
+$("btnSave").onclick = () => send("save");
+$("btnAlign").onclick = () => { if (confirm("Align: the motor will MOVE. Keep it free to turn. Continue?")) send("align"); };
+document.querySelectorAll("[data-cmd]").forEach(b => (b.onclick = () => send(b.dataset.cmd)));
+
+// ---------------------------------------------------------------- serial (Web Serial API)
+let port = null, reader = null, writer = null, connected = false;
+const outQ = []; let pumping = false;
+if (!("serial" in navigator)) { $("nosupport").style.display = "block"; $("btnConnect").disabled = true; }
+
+function ui() {
+  document.querySelectorAll(".needconn").forEach(e => (e.disabled = !connected));
+  $("btnConnect").textContent = connected ? "Disconnect" : "Connect";
+  if (!connected) $("status").textContent = "Not connected";
+}
+ui();
+
+function send(text) {
+  if (!connected) return;
+  log("> " + text, "#8fb4ff");
+  outQ.push(text + "\n"); pump();
+}
+async function pump() {                       // one line every 5 ms
+  if (pumping) return; pumping = true;
+  const enc = new TextEncoder();
+  try { while (outQ.length && writer) { await writer.write(enc.encode(outQ.shift())); await new Promise(r => setTimeout(r, 5)); } }
+  catch (e) { log("# write failed: " + e.message, "#f88"); }
+  pumping = false;
+}
+async function openPort(p) {
+  try { await p.open({ baudRate: 115200 }); }
+  catch (e) { log("# could not open the port: " + e.message, "#f88"); return; }
+  port = p; connected = true; ui();
+  writer = port.writable.getWriter();
+  log("# connected", "#9c9");
+  readLoop();
+  send("info"); send("get"); send("stream 30");
+}
+async function readLoop() {
+  const dec = new TextDecoder(); let buf = "";
+  try {
+    while (port && port.readable) {
+      reader = port.readable.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf("\n")) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, "")); buf = buf.slice(i + 1); }
+        }
+      } finally { reader.releaseLock(); reader = null; }
+    }
+  } catch (e) { log("# port lost: " + e.message, "#f88"); }
+  await closePort();
+}
+async function closePort() {
+  if (!port) return;
+  const p = port; port = null; connected = false;
+  try { if (reader) await reader.cancel(); } catch (e) {}
+  try { if (writer) { writer.releaseLock(); writer = null; } } catch (e) {}
+  try { await p.close(); } catch (e) {}
+  outQ.length = 0; ui();
+}
+$("btnConnect").onclick = async () => {
+  if (connected) { send("stream 0"); setTimeout(closePort, 50); return; }
+  try { await openPort(await navigator.serial.requestPort()); } catch (e) {}
+};
+if ("serial" in navigator) {
+  const auto = async () => { if (!connected) { const ps = await navigator.serial.getPorts(); if (ps.length === 1) openPort(ps[0]); } };
+  navigator.serial.addEventListener("connect", () => setTimeout(auto, 1500));
+  auto();
+}
+
+// ---------------------------------------------------------------- protocol
+let last = null; const hist = { t: [], ang: [], uq: [] };
+function onLine(line) {
+  line = line.replace(/^(>\s*)+/, ""); if (!line) return;
+  if (line.startsWith("T,")) {
+    const p = line.split(",");                // T,ms,angleDeg,velDegS,uq,vm,flags,mode
+    last = { t: +p[1] / 1000, ang: +p[2], vel: +p[3], uq: +p[4], vm: +p[5], flags: +p[6], mode: +p[7] };
+    if (last.mode !== curMode) showMode(last.mode);
+    hist.t.push(last.t); hist.ang.push(last.ang); hist.uq.push(last.uq);
+    if (hist.t.length > 300) for (const k in hist) hist[k].shift();
+    return;
+  }
+  if (line.startsWith("P,")) {
+    const [, k, v] = line.split(",");
+    if (k === "mode") showMode(+v); else if (ctl[k]) ctl[k].set(+v);
+    return;
+  }
+  if (line.startsWith("S,")) {
+    const p = line.split(",");                // S,ready,mode,vm,vlim,loopHz
+    $("status").innerHTML = `FOC <b>${p[1] === "1" ? "ready" : "not aligned"}</b> · mode <b>${p[2]}</b> · ${(+p[3]).toFixed(1)} V`;
+    $("rHz").textContent = (+p[5] / 1000).toFixed(1) + " kHz";
+    return;
+  }
+  if (line.startsWith("OK,mode,")) { send("get"); }
+  log(line);
+}
+
+// ---------------------------------------------------------------- drawing
+function drawDial() {
+  const c = $("dial"), g = c.getContext("2d"), W = c.width, cx = W / 2, cy = W / 2, R = 80;
+  g.clearRect(0, 0, W, W);
+  g.lineWidth = 2; g.strokeStyle = "#cfd5df"; g.beginPath(); g.arc(cx, cy, R, 0, 2 * Math.PI); g.stroke();
+  for (let k = 0; k < 12; k++) {             // ticks every 30 deg
+    const a = k * Math.PI / 6 - Math.PI / 2;
+    g.beginPath(); g.moveTo(cx + (R - 8) * Math.cos(a), cy + (R - 8) * Math.sin(a));
+    g.lineTo(cx + R * Math.cos(a), cy + R * Math.sin(a)); g.stroke();
+  }
+  if (!last) return;
+  const a = last.ang * Math.PI / 180 - Math.PI / 2;
+  g.strokeStyle = "#1d2330"; g.lineWidth = 4; g.beginPath(); g.moveTo(cx, cy);
+  g.lineTo(cx + (R - 14) * Math.cos(a), cy + (R - 14) * Math.sin(a)); g.stroke();
+  g.fillStyle = "#d33"; g.beginPath(); g.arc(cx + (R - 14) * Math.cos(a), cy + (R - 14) * Math.sin(a), 6, 0, 2 * Math.PI); g.fill();
+}
+function drawPlot() {
+  const c = $("plot"), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const t = hist.t; if (t.length < 2) return;
+  const series = [[hist.ang, "#2f6fdf", "angle °"], [hist.uq.map(v => v * 10), "#d9822b", "push V ×10"]];
+  let lo = Infinity, hi = -Infinity;
+  for (const [s] of series) for (const v of s) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (hi - lo < 1) { hi += 1; lo -= 1; }
+  const X = v => 40 + (v - t[0]) / Math.max(1e-3, t[t.length - 1] - t[0]) * (w - 50);
+  const Y = v => h - 14 - (v - lo) / (hi - lo) * (h - 28);
+  g.font = "11px system-ui"; g.fillStyle = "#6b7383"; g.fillText(hi.toFixed(0), 2, 14); g.fillText(lo.toFixed(0), 2, h - 6);
+  series.forEach(([s, col, name], j) => {
+    g.strokeStyle = col; g.lineWidth = 1.6; g.beginPath();
+    s.forEach((v, i) => (i ? g.lineTo(X(t[i]), Y(v)) : g.moveTo(X(t[i]), Y(v)))); g.stroke();
+    g.fillStyle = col; g.fillText(name, 50 + j * 110, 12);
+  });
+}
+function frame() {
+  drawDial(); drawPlot();
+  if (last) {
+    $("rAng").textContent = (last.ang >= 0 ? "+" : "") + last.ang.toFixed(1) + "°";
+    $("rVel").textContent = last.vel.toFixed(0) + " °/s";
+    $("rUq").textContent = last.uq.toFixed(2) + " V";
+    $("rVm").textContent = last.vm.toFixed(1) + " V";
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function log(text, color) {
+  const el = $("console"), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 5;
+  const d = document.createElement("div"); d.textContent = text; if (color) d.style.color = color;
+  el.appendChild(d); while (el.childElementCount > 500) el.firstChild.remove();
+  if (atEnd) el.scrollTop = el.scrollHeight;
+}
+$("cmd").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.value.trim()) { send(e.target.value.trim()); e.target.value = ""; } });
+</script>
+</body>
+</html>
