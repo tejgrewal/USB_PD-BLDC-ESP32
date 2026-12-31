@@ -1,0 +1,27 @@
+----------------------------------------------------------------------------------------------------------------------------------
+NCDrill File Report For: PCB1.PcbDoc   11/12/2026  2:17:58 PM
+----------------------------------------------------------------------------------------------------------------------------------
+
+Layer Pair : Top Layer to Bottom Layer
+ASCII RoundHoles File : PCB1-RoundHoles.TXT
+ASCII SquareHoles File : PCB1-SquareHoles.TXT
+ASCII SlotHoles File : PCB1-SlotHoles.TXT
+
+Tool       Hole Size               Hole Tolerance               Hole Type       Hole Count   Plated         Tool Travel
+----------------------------------------------------------------------------------------------------------------------------------
+T1      0.2mm (8mil)                                              Round             14        PTH        17.42mm (0.69inch)
+T2      0.3mm (12mil)                                             Round             189       PTH        541.45mm (21.32inch)
+T3      0.381mm (15mil)                                           Round             122       PTH        320.47mm (12.62inch)
+T4      0.4mm (16mil)                                             Round             6         PTH        91.67mm (3.61inch)
+T5      0.5mm (20mil)                                             Round             78        PTH        347.46mm (13.68inch)
+T6      0.5mm (20mil)                                             Slot              4         PTH        44.22mm (1.74inch)
+T7      0.7mm (28mil)                                             Square            4         PTH        52.14mm (2.05inch)
+T8      1.65mm (65mil)                                            Round             6         PTH        80.47mm (3.17inch)
+T9      1.9mm (75mil)                                             Round             4         PTH        56.82mm (2.24inch)
+T10     4mm (157mil)                                              Round             3         PTH        154.37mm (6.08inch)
+T11     0.65mm (26mil)                                            Round             1         NPTH       0.00mm (0.00inch)
+T12     0.65mm (26mil)                                            Slot              1         NPTH       0.30mm (0.01inch)
+----------------------------------------------------------------------------------------------------------------------------------
+Totals                                                                              432
+
+Total Processing Time (hh:mm:ss) : 00:00:00
